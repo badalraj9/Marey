@@ -7,126 +7,121 @@
 
 <div align="center">
 
+# Give your AI agents eyes — without burning through model calls.
+
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue?style=flat&logo=python&logoColor=white)](https://www.python.org/)
-[![License](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat)](http://makeapullrequest.com)
+[![Tests](https://img.shields.io/badge/tests-77%20passing-green?style=flat)](https://github.com/marey/marey)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230?style=flat)](https://github.com/astral-sh/ruff)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 
-<br>
-
-**Give your AI agents eyes — without burning through model calls.**
+**Marey is a perceptual infrastructure layer for AI agents — a biologically-inspired
+vision pipeline that turns your screen into structured data, and your cursor into a
+precision instrument.**
 
 </div>
 
 ---
 
-## What is this sorcery?
+## The problem
 
-Marey is a **perceptual infrastructure layer** for AI agents that need to see and control a computer screen. Instead of the usual brute-force approach — snap a full screenshot every 500ms, shove it into GPT-4V, repeat until your wallet cries — Marey uses a **biologically-inspired vision pipeline** modeled on the human eye:
+The naive way to give an agent eyes: snap a full screenshot every 500ms, shove it into
+a vision model, repeat until your wallet cries.
 
-- 🧠 **retina** — raw pixel capture (like your photoreceptors)
-- 👀 **sentinel** — peripheral vision, only shouts when something moves
-- 🎯 **cortex** — "is this worth looking at?" (spinner? clock? **boring.** )
+- 💸 **Model calls burn money** — every full screenshot is a full inference
+- 🐌 **Every call is ~800ms** of latency before the agent even *sees*
+- 🤡 **It hallucinates tooltips** — the model reads UI text it was never meant to parse
+- 🔓 **It ships your entire screen** to a third party, every single frame
+
+## The Marey way
+
+Marey models its pipeline on the **human eye**. It only looks closely when something is
+actually worth looking at — and it only sends a model the *few pixels that changed*, not
+the whole screen.
+
+- 🧠 **retina** — raw pixel capture (your photoreceptors)
+- 👀 **sentinel** — peripheral vision; only shouts when something *moves*
+- 🎯 **cortex** — "is this worth looking at?" (spinner? clock? **boring.**)
 - 🔍 **fovea** — actually read the text (Tesseract goes brrr)
 - 🗺️ **atlas** — builds a mental model of the screen
 - 🧠 **lobe** — thinks about what to do (cloud or local LLM)
-- 🦾 **reflex** — clicks, types, scrolls
+- 🦾 **reflex** — clicks, types, scrolls, with humanized cursor movement
 
-**Result:** 90–95% fewer model calls vs. naive screenshot loops. Your API budget stays intact. Your agent stops hallucinating tooltips.
+**Result: 90–95% fewer model calls than naive screenshot loops. Your API budget stays
+intact. Your agent stops hallucinating tooltips.**
 
----
-
-## The Pipeline
-
-```
-                          ╔═══════════════════════════════════╗
-                          ║         THE PHYSICAL WORLD        ║
-                          ║      (whatever's on your screen)  ║
-                          ╚══════════════╦════════════════════╝
-                                         ║
-                              ┌──────────┴──────────┐
-                              │       RETINA         │  captures pixels
-                              │   (mss, 60fps raw)   │  via MSS backend
-                              └──────────┬──────────┘
-                                         │ raw Frame
-                              ┌──────────┴──────────┐
-                              │      SENTINEL        │  downsamples to 15%
-                              │  (peripheral vision)  │  computes pixel diffs
-                              │  adaptive FPS: 30/2   │  temporal stability gate
-                              └──────────┬──────────┘
-                                         │ ROIs (regions that changed)
-                              ┌──────────┴──────────┐
-                              │       CORTEX         │  suppresses noise (<2ms)
-                              │  (salience scoring)  │  CLIP zero-shot scoring
-                              │   rules → CLIP→ONNX  │  discards irrelvant ROIs
-                              └──────────┬──────────┘
-                                         │ salient ROIs
-                              ┌──────────┴──────────┐
-                              │       FOVEA          │  2-pass coordinate resolution
-                              │  (high-res extract)  │  Tesseract OCR extraction
-                              │   text · table · img │  falls back to VLM if <60%
-                              └──────────┬──────────┘
-                                         │ extracted content
-                    ┌────────────────────┼────────────────────┐
-                    │                    │                    │
-         ┌──────────┴──────────┐  ┌──────┴──────┐  ┌────────┴────────┐
-         │       SPINE         │  │    ATLAS    │  │     IRIS       │
-         │ (a11y enrichment)   │  │ world model │  │ privacy filter │
-         └──────────┬──────────┘  │ SQLite/PG   │  │ always-on audit │
-                    │             └──────┬──────┘  └────────┬────────┘
-                    │                    │                  │
-                    └────────────────────┼──────────────────┘
-                                         │ enriched, filtered regions
-                              ┌──────────┴──────────┐
-                              │        LOBE          │  OpenRouter / LM Studio
-                              │  (reasoning engine)  │  never sees full screenshots
-                              │  cloud · local · hybrid  │  returns ActionPlan
-                              └──────────┬──────────┘
-                                         │ ActionPlan
-                              ┌──────────┴──────────┐
-                              │       REFLEX         │  click, type, scroll
-                              │  (action executor)   │  pyautogui + verification
-                              └──────────┬──────────┘
-                                         │
-                          ╔══════════════╩═══════════════════╗
-                          ║         THE PHYSICAL WORLD        ║
-                          ║      (stuff happens on screen)    ║
-                          ╚═══════════════════════════════════╝
-
-                 ┌──────────────────────────────────────────┐
-                 │            Supporting Cast                 │
-                 │  ┌────────┐ ┌───────┐ ┌────────┐          │
-                 │  │ NERVE  │ │ MESH  │ │ MEMORY │          │
-                 │  │events→ │ │parallel│ │ context│          │
-                 │  │pub/sub │ │router │ │ store  │          │
-                 │  └────────┘ └───────┘ └────────┘          │
-                 │  ┌────────┐ ┌───────┐ ┌────────┐          │
-                 │  │ LENS   │ │ TYPES │ │ CORE   │          │
-                 │  │public  │ │shared │ │logging │          │
-                 │  │ SDK    │ │types  │ │health, │          │
-                 │  │        │ │       │ │retries │          │
-                 │  └────────┘ └───────┘ └────────┘          │
-                 └──────────────────────────────────────────┘
-```
-
----
-
-## The Numbers
-
-| Approach | Full screenshots per minute | Model cost / hour | Average latency |
+| Approach | Full screenshots / min | Model cost / hour | Latency |
 |---|---|---|---|
-| **Naive loop** | 120 (every 500ms) | 💸💸💸 | ~800ms per call |
-| **Marey** | ~6–12 (only deltas) | 💸 | ~150ms per ROI |
+| **Naive loop** | 120 (every 500ms) | 💸💸💸 | ~800ms / call |
+| **Marey** | ~6–12 (deltas only) | 💸 | ~150ms / ROI |
 | **Savings** | **90–95%** | **~90%** | **~5x faster** |
 
 ---
 
-## 🚀 Quick start
+## How it works
+
+```
+          ╔═══════════════════════════════════╗
+          ║         THE PHYSICAL WORLD        ║
+          ║      (whatever's on your screen)  ║
+          ╚══════════════╦════════════════════╝
+                         ║
+              ┌──────────┴──────────┐
+              │       RETINA         │  captures pixels
+              │   (mss, 60fps raw)   │  via MSS backend
+              └──────────┬──────────┘
+                         │ raw Frame
+              ┌──────────┴──────────┐
+              │      SENTINEL        │  downsamples to 15%
+              │  (peripheral vision)  │  computes pixel diffs
+              │  adaptive FPS: 30/2   │  temporal stability gate
+              └──────────┬──────────┘
+                         │ ROIs (regions that changed)
+              ┌──────────┴──────────┐
+              │       CORTEX         │  suppresses noise (<2ms)
+              │  (salience scoring)  │  CLIP zero-shot scoring
+              │   rules → CLIP→ONNX  │  discards irrelevant ROIs
+              └──────────┬──────────┘
+                         │ salient ROIs
+              ┌──────────┴──────────┐
+              │       FOVEA          │  2-pass coordinate resolution
+              │  (high-res extract)  │  Tesseract OCR extraction
+              │   text · table · img │  falls back to VLM if <60%
+              └──────────┬──────────┘
+                         │ extracted content
+                   ┌──────┴──────┐
+                   │    ATLAS    │
+                   │ world model │  SQLite / PostgreSQL
+                   └──────┬──────┘
+                         │ enriched, filtered regions
+              ┌──────────┴──────────┐
+              │        LOBE          │  OpenRouter / LM Studio
+              │  (reasoning engine)  │  never sees full screenshots
+              │  cloud · local · hybrid │  returns ActionPlan
+              └──────────┬──────────┘
+                         │ ActionPlan
+              ┌──────────┴──────────┐
+              │       REFLEX         │  click, type, scroll
+              │  (action executor)   │  pyautogui + verification
+              └──────────┬──────────┘
+                         │
+          ╔══════════════╩═══════════════════╗
+          ║         THE PHYSICAL WORLD        ║
+          ║      (stuff happens on screen)    ║
+          ╚══════════════════════════════════╝
+```
+
+Supporting cast: **nerve** (event bus) · **mesh** (parallel routing) · **memory**
+(context store) · **spine** (a11y enrichment) · **iris** (privacy shield) · **lens**
+(public SDK) · **sim** (hardware-free testing).
+
+---
+
+## Quick start
 
 ```bash
-# Clone, install, configure
+# Install, configure
 pip install -e .
-cp .env.example .env   # go fill in your API keys
+cp .env.example .env   # add your OpenRouter key (or LM Studio URL)
 ```
 
 ```python
@@ -143,7 +138,23 @@ async def main():
 asyncio.run(main())
 ```
 
-Want to see it in action? Run `python gradio_test.py` for the test dashboard, or check out [`examples/basic_watch.py`](examples/basic_watch.py) for a 30-second screen watch demo.
+Want to see it move? `python gradio_test.py` opens the live pipeline dashboard, or run
+`python examples/basic_watch.py` for a 30-second screen watch. Full setup in
+[`docs/getting-started.md`](docs/getting-started.md).
+
+---
+
+## Why you'll trust it
+
+- **No full screenshots ever reach a model** — only structured deltas + tiny crops.
+  Privacy-first by construction, with `iris` redaction on top.
+- **Deterministic coordinates** — 2-pass resolution means clicks land pixel-perfect,
+  frame after frame.
+- **Humanized actions** — `reflex` moves the cursor along curved Bézier paths with
+  non-uniform velocity, so automation doesn't scream "bot".
+- **Swappable brain** — cloud (OpenRouter), local (LM Studio), or hybrid. No lock-in.
+- **Degrades gracefully** — every stage has a fallback; a missing model, camera, or DB
+  never crashes the loop.
 
 ---
 
@@ -153,98 +164,61 @@ Want to see it in action? Run `python gradio_test.py` for the test dashboard, or
 |---|---|
 | **Python ≥ 3.11** | because `match` statements are beautiful |
 | **Tesseract OCR** | reads text off screens (install via `brew`/`apt`/`choco`) |
-| **PyTorch** | powers CLIP salience scoring |
 | **An API key** | OpenRouter (cloud) or LM Studio (local) — pick your poison |
 
 ---
 
-## 🎛️ Configuration
-
-Every tunable knob lives in `marey/config.py`. **Zero magic numbers in module code.** The `.env` file is your control panel:
-
-```env
-# ── Cloud reasoning ──
-MAREY_OPENROUTER_API_KEY=sk-or-...    # from https://openrouter.ai/keys
-MAREY_OPENROUTER_MODEL=openai/gpt-4o
-
-# ── Or local reasoning ──
-MAREY_LOCAL_VLM_URL=http://192.168.1.42:1234/v1
-MAREY_LOCAL_VLM_MODEL=llama-3-8b-instruct
-MAREY_HYBRID_THRESHOLD=0.85           # fall back to cloud below this
-
-# ── Database ──
-MAREY_POSTGRES_DSN=postgresql://user:pass@localhost/marey  # skip for SQLite
-
-# ── Vector DB ──
-MAREY_QDRANT_HOST=localhost
-MAREY_QDRANT_PORT=6333
-
-# ── Screen capture ──
-MAREY_RETINA_BACKEND=mss              # mss | dxgi | xcb | cgwindow
-```
-
-See [`.env.example`](.env.example) for everything.
-
----
-
-## 📚 The Library
+## Documentation
 
 | Doc | What's inside |
 |---|---|
-| [`SKILL.md`](SKILL.md) | The architecture bible — read this before coding |
-| [`types.md`](types.md) | All shared types with validation rules |
-| [`interfaces.md`](interfaces.md) | Every ABC, every method signature |
-| [`dependencies.md`](dependencies.md) | Who can import what (strict DAG) |
-| [`config.md`](config.md) | Tuning guide for every parameter |
-| [`testing.md`](testing.md) | How to test each module |
-| [`UPDATE.md`](UPDATE.md) | Mesh topology upgrade announcement |
-| [`UPGRADE_PLAN.md`](UPGRADE_PLAN.md) | 8-phase production readiness plan |
+| [`docs/SKILL.md`](docs/SKILL.md) | The architecture bible — read this before coding |
+| [`docs/getting-started.md`](docs/getting-started.md) | Setup, .env, first watch, SDK |
+| [`docs/types.md`](docs/types.md) | All shared types with validation rules |
+| [`docs/interfaces.md`](docs/interfaces.md) | Every ABC, every method signature |
+| [`docs/dependencies.md`](docs/dependencies.md) | Who can import what (strict DAG) |
+| [`docs/config.md`](docs/config.md) | Tuning guide for every parameter |
+| [`docs/testing.md`](docs/testing.md) | How to test each module |
+| [`docs/roadmap.md`](docs/roadmap.md) | What's built, what's next |
+| [`docs/development.md`](docs/development.md) | Contribute — layout, workflow, conventions |
 
----
-
-## 🧪 Testing
+## Testing
 
 ```bash
 pytest tests/ -v
 ```
 
-Each module has dedicated unit tests in `tests/unit/`. The full end-to-end pipeline is tested in `tests/integration/test_pipeline.py`.
+77 tests, three tiers: fast isolated unit tests, an end-to-end pipeline test, and
+hardware-free simulation — so the whole loop is verifiable without touching a real screen.
 
 ---
 
-## 🗂️ Anatomy of the codebase
+## Anatomy of the codebase
 
 ```
 marey/                   # the good stuff
-├── retina/              raw pixel capture (mss)
-├── sentinel/            change detection loop (adaptive FPS)
-├── cortex/              salience scoring (rules → CLIP → ONNX)
-├── fovea/               OCR + extraction (Tesseract)
-├── atlas/               world model (SQLite / PostgreSQL)
-├── nerve/               event bus (bounded queue, pub/sub)
-├── spine/               accessibility enrichment
-├── iris/                privacy filtering (always-on)
-├── lobe/                reasoning backends (cloud + local + hybrid)
-├── reflex/              action execution (pyautogui)
-├── lens/                public SDK (MareyClient)
-├── mesh/                parallel mesh orchestration
-├── memory/              event-sourced memory store
-├── types/               shared dataclasses + validation
-└── core/                logging, health checks, retries
+├── retina/    pixel capture (mss)          ├── lobe/    reasoning (cloud/local/hybrid)
+├── sentinel/  change detection             ├── reflex/  action execution (pyautogui)
+├── cortex/    salience scoring             ├── lens/    public SDK (MareyClient)
+├── fovea/     OCR extraction               ├── mesh/    parallel mesh orchestration
+├── atlas/     world model                  ├── memory/  context store
+├── nerve/     event bus                    ├── sim/     hardware-free simulation
+├── spine/     a11y enrichment              ├── types/   shared dataclasses
+└── iris/      privacy filtering            └── core/    logging, health, retries
 
-tests/                   👮 quality assurance
-├── unit/                13 test files — one per module
-└── integration/         end-to-end pipeline test
-
-examples/                🎬 get started here
-scripts/                 🔧 dev utilities
+docs/                    the spec library (source of truth)
+tests/                   unit · integration · simulation
+examples/                runnable demos (basic_watch.py)
+scripts/                 dev utilities (download_models.py, dry_run_test.py, …)
 ```
 
 ---
 
 ## 🧠 Why "Marey"?
 
-Named after **Étienne-Jules Marey**, the 19th-century physiologist who invented chronophotography — the first technique to capture motion as a series of frames. He gave static pictures the ability to *see movement*. Same vibe.
+Named after **Étienne-Jules Marey**, the 19th-century physiologist who invented
+chronophotography — the first technique to capture motion as a series of frames. He gave
+static pictures the ability to *see movement*. Same vibe.
 
 ---
 

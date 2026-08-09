@@ -1,100 +1,115 @@
 from dataclasses import dataclass, field
-import hashlib
-import numpy as np
 
 from marey.types import ROI, ChangeType
+
+
+def _bbox_key(x: int, y: int, w: int, h: int, tolerance: int = 8) -> tuple:
+    """Snap bbox to a grid so nearby regions merge into the same key.
+    Allows the gate to survive sub-pixel browser rendering."""
+    return (x // tolerance, y // tolerance, w // tolerance, h // tolerance)
+
 
 @dataclass
 class TrackedRegion:
     roi: ROI
     frames_seen: int = 1
     last_seen_frame_id: str = ""
+    was_stable: bool = False      # declared field — no more monkey-patching
+    last_pixel_hash: str = ""
+
 
 class StabilityGate:
-    def __init__(self, stability_frames: int = 3):
-        self.stability_frames = stability_frames
-        self.active_regions: dict[str, TrackedRegion] = {}
+    """
+    Promotes ROIs to 'stable' after they appear at the same spatial position
+    for `required_frames` consecutive frames.
 
-    def hash_crop(self, crop: np.ndarray) -> str:
-        """MD5 hash of the pixel data to detect content changes quickly."""
-        return hashlib.md5(crop.tobytes()).hexdigest()
+    Keys on snapped position NOT exact pixel hash, so browser sub-pixel
+    rendering, cursor blinks, and micro-animations don't block real UI events.
+    """
 
-    def process_frame(self, frame_id: str, timestamp: float, new_rois: list[tuple[int, int, int, int]], full_frame: np.ndarray) -> tuple[list[ROI], list[ROI]]:
+    def __init__(self, required_frames: int = 2, tolerance: int = 8):
+        self.required_frames = required_frames
+        self.tolerance = tolerance
+        self.active_regions: dict[tuple, TrackedRegion] = {}
+
+    def update(self, roi_hash: str) -> bool:
+        """Legacy interface — kept for backward compat."""
+        return False
+
+    def reset(self, roi_hash: str) -> None:
+        pass
+
+    def process_frame(
+        self,
+        frame_id: str,
+        timestamp: float,
+        new_rois: list[tuple[int, int, int, int, str]],
+    ) -> tuple[list[ROI], list[ROI]]:
         """
-        Takes raw bboxes, hashes their content, and tracks them over time.
+        Args:
+            new_rois: list of (x, y, w, h, pixel_hash)
         Returns:
-            stable_rois: list of ROIs that just crossed the stability threshold.
-            disappeared_rois: list of previously stable ROIs that disappeared.
+            (stable_rois, disappeared_rois)
         """
-        current_frame_hashes = {}
-        stable_rois = []
+        current_keys: set[tuple] = set()
+        stable_rois: list[ROI] = []
+        disappeared_rois: list[ROI] = []
 
-        # 1. Update/Add current regions
-        for x, y, w, h in new_rois:
-            # Prevent out-of-bounds crop
-            max_y, max_x = full_frame.shape[:2]
-            cx, cy = max(0, x), max(0, y)
-            cw, ch = min(w, max_x - cx), min(h, max_y - cy)
+        for x, y, w, h, pixel_hash in new_rois:
+            key = _bbox_key(x, y, w, h, self.tolerance)
+            current_keys.add(key)
 
-            if cw <= 0 or ch <= 0:
-                continue
-
-            crop = full_frame[cy:cy+ch, cx:cx+cw]
-            region_hash = self.hash_crop(crop)
-            current_frame_hashes[region_hash] = (x, y, w, h)
-
-            if region_hash in self.active_regions:
-                # We've seen this exact content before
-                tracked = self.active_regions[region_hash]
+            if key in self.active_regions:
+                tracked = self.active_regions[key]
                 tracked.frames_seen += 1
                 tracked.last_seen_frame_id = frame_id
+                tracked.last_pixel_hash = pixel_hash
                 tracked.roi.consecutive_frames = tracked.frames_seen
+                tracked.roi.timestamp = timestamp
+                tracked.roi.frame_id = frame_id
 
-                # Check if it *just* became stable
-                if tracked.frames_seen == self.stability_frames:
-                    # Emitting as a new change
-                    tracked.roi.change_type = ChangeType.modified if hasattr(tracked, 'was_stable') else ChangeType.appeared
-                    tracked.roi.timestamp = timestamp
-                    tracked.roi.frame_id = frame_id
-                    tracked.was_stable = True
-                    stable_rois.append(tracked.roi)
+                # Threshold reached → promote to stable (fire once on crossing, then on each subsequent frame as modified)
+                if tracked.frames_seen >= self.required_frames:
+                    if not tracked.was_stable or tracked.frames_seen == self.required_frames:
+                        tracked.roi.change_type = (
+                            ChangeType.modified if tracked.was_stable else ChangeType.appeared
+                        )
+                        tracked.was_stable = True
+                        stable_rois.append(tracked.roi)
             else:
-                # Brand new content
                 new_roi = ROI(
                     x=x, y=y, w=w, h=h,
                     frame_id=frame_id,
                     change_type=ChangeType.appeared,
-                    sentinel_score=1.0, # Placeholder, true diff could be passed
+                    sentinel_score=1.0,
                     timestamp=timestamp,
-                    pixel_hash=region_hash,
+                    pixel_hash=pixel_hash,
                 )
-                self.active_regions[region_hash] = TrackedRegion(
+                self.active_regions[key] = TrackedRegion(
                     roi=new_roi,
                     frames_seen=1,
-                    last_seen_frame_id=frame_id
+                    last_seen_frame_id=frame_id,
+                    last_pixel_hash=pixel_hash,
                 )
 
-        # 2. Find vanished regions and cleanup
-        disappeared_rois = []
-        vanished_hashes = []
-
-        for region_hash, tracked in self.active_regions.items():
-            if region_hash not in current_frame_hashes:
-                # Missing from this frame. Reset or emit disappearance.
-                if getattr(tracked, 'was_stable', False):
-                    # It was a stable region that is now gone
+        # Detect disappeared ROIs
+        vanished = []
+        for key, tracked in self.active_regions.items():
+            if key not in current_keys:
+                if tracked.was_stable:
                     gone_roi = ROI(
-                        x=tracked.roi.x, y=tracked.roi.y, w=tracked.roi.w, h=tracked.roi.h,
+                        x=tracked.roi.x, y=tracked.roi.y,
+                        w=tracked.roi.w, h=tracked.roi.h,
                         frame_id=frame_id,
                         change_type=ChangeType.disappeared,
                         sentinel_score=1.0,
                         timestamp=timestamp,
-                        pixel_hash=tracked.roi.pixel_hash
+                        pixel_hash=tracked.roi.pixel_hash,
                     )
                     disappeared_rois.append(gone_roi)
-                vanished_hashes.append(region_hash)
+                vanished.append(key)
 
-        for v in vanished_hashes:
-            del self.active_regions[v]
+        for key in vanished:
+            del self.active_regions[key]
 
         return stable_rois, disappeared_rois

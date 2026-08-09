@@ -28,7 +28,6 @@ class ActionType(str, Enum):
 class BackendType(str, Enum):
     claude_api  = "claude_api"
     local_vlm   = "local_vlm"
-    hybrid      = "hybrid"
 
 BBox = tuple[int, int, int, int]   # (x, y, w, h)
 Crop = Any                         # np.ndarray
@@ -71,6 +70,8 @@ class ROI:
     salience_score: float = 0.0
     pixel_hash: str = ""
     consecutive_frames: int = 1
+    element_type: str = "unknown"  # button, input, text, image, unknown
+    role: str | None = None       # semantic role: submit, cancel, nav, etc.
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def __post_init__(self):
@@ -145,3 +146,29 @@ class ActionPlan:
     def __post_init__(self):
         assert 0.0 <= self.confidence <= 1.0, "confidence out of range"
         assert len(self.steps) > 0, "ActionPlan must have at least one step"
+
+@dataclass
+class TaskContext:
+    goal: str
+    session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    completed_steps: list[ActionStep] = field(default_factory=list)
+    failed_steps: list[tuple[ActionStep, str]] = field(default_factory=list)
+    replan_count: int = 0
+    started_at: float = field(default_factory=time.time)
+
+@dataclass
+class LobeDelta:
+    task: TaskContext
+    delta: list[Region]
+    relevant_world: list[Region]
+    last_plan: ActionPlan | None = None
+    screenshot_crop: bytes | None = None
+
+
+__all__ = [
+    "ChangeType", "ContentType", "ActionType", "BackendType",
+    "MonitorInfo", "Frame", "ROI", "Region",
+    "ActionStep", "ActionPlan", "VerificationContract",
+    "TaskContext", "LobeDelta",
+    "BBox", "Crop", "Coords",
+]

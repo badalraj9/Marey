@@ -1,180 +1,128 @@
 # marey/config.py
+# Central configuration with python-dotenv loading.
+# Priority: .env file < MAREY_* environment variables < code defaults.
+
 from dataclasses import dataclass, field
-from marey.types import BackendType
 import os
+
+# Load .env file if present (silently skipped if missing or dotenv not installed)
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=False)  # don't override already-set env vars
+except ImportError:
+    pass
+
 
 @dataclass
 class MareyConfig:
 
     # ── RETINA ────────────────────────────────────────────
-    # Primary capture backend: "mss" | "dxgi" | "xcb" | "cgwindow"
     RETINA_BACKEND: str = "mss"
-
-    # Default monitor index for capture (1-indexed, matches mss convention)
     RETINA_DEFAULT_MONITOR: int = 1
 
     # ── SENTINEL ──────────────────────────────────────────
-    # Resolution scale for sentinel (0.0–1.0). 0.15 = 15% of native res
     SENTINEL_SCALE: float = 0.15
-
-    # Pixel diff threshold for absdiff (0–255). Below = noise, above = change
     SENTINEL_DIFF_THRESHOLD: int = 25
-
-    # Minimum ROI area in sentinel-scaled pixels to propagate
     SENTINEL_MIN_ROI_AREA: int = 500
-
-    # Maximum sentinel FPS when screen is active
     SENTINEL_MAX_FPS: float = 30.0
-
-    # Minimum sentinel FPS when screen is idle (no changes for IDLE_TIMEOUT_S)
     SENTINEL_IDLE_FPS: float = 2.0
-
-    # Seconds with no changes before sentinel drops to idle FPS
     SENTINEL_IDLE_TIMEOUT_S: float = 5.0
-
-    # Dilation kernel size for merging nearby changed contours (pixels, sentinel-scaled)
     SENTINEL_DILATION_KERNEL: int = 15
-
-    # Required consecutive changed frames before ROI propagates (temporal gate)
     SENTINEL_STABILITY_FRAMES: int = 3
 
     # ── CORTEX ────────────────────────────────────────────
-    # Salience score threshold. Below = dropped, above = propagates to fovea/
     CORTEX_SALIENCE_THRESHOLD: float = 0.35
-
-    # CLIP model name to use for zero-shot scoring
     CORTEX_CLIP_MODEL: str = "ViT-B/32"
-
-    # ONNX model path for secondary salience scorer (None = disabled)
-    CORTEX_ONNX_MODEL_PATH: str | None = None
-
-    # Salience query prompt for CLIP zero-shot
+    CORTEX_ONNX_MODEL_PATH: str | None = "marey/cortex/models/efficientnet-lite.onnx"
     CORTEX_CLIP_QUERY: str = "important UI change requiring attention"
 
     # ── FOVEA ─────────────────────────────────────────────
-    # Upscale factor for preprocessing before OCR
     FOVEA_UPSCALE_FACTOR: int = 2
-
-    # Tesseract PSM mode for general text extraction
     FOVEA_TESSERACT_PSM: int = 6
-
-    # Tesseract OEM mode
     FOVEA_TESSERACT_OEM: int = 3
-
-    # Confidence threshold below which fovea escalates to vision model fallback
     FOVEA_OCR_FALLBACK_THRESHOLD: float = 0.60
-
-    # Thread pool size for async extraction
     FOVEA_EXECUTOR_THREADS: int = 4
-
-    # Max wait for extraction job before declaring stale (ms)
     FOVEA_EXTRACTION_TIMEOUT_MS: int = 500
 
     # ── ATLAS ─────────────────────────────────────────────
-    # SQLite database path (relative to project root)
-    ATLAS_DB_PATH: str = ".marey/atlas.db"
-
-    # Minimum region confidence to commit to world model (below = flagged)
+    # PostgreSQL DSN — loaded from MAREY_POSTGRES_DSN env var
+    ATLAS_POSTGRES_DSN: str | None = None
+    ATLAS_DB_PATH: str = ".marey/atlas.db"          # kept for legacy/SQLite fallback
     ATLAS_MIN_CONFIDENCE: float = 0.50
-
-    # Max region content history entries per region
     REGION_HISTORY_CAP: int = 10
-
-    # Reconciler interval in seconds
     RECONCILER_INTERVAL_S: float = 30.0
-
-    # Drift threshold: fraction of regions that must differ to trigger WorldModelDrift event
     ATLAS_DRIFT_THRESHOLD: float = 0.20
 
     # ── NERVE ─────────────────────────────────────────────
-    # Maximum event queue depth before backpressure kicks in
     NERVE_QUEUE_MAX_DEPTH: int = 256
-
-    # Event staleness TTL in milliseconds. Queued events older than this are dropped.
     NERVE_STALENESS_TTL_MS: int = 500
-
-    # WebSocket host. Default localhost-only. Never change to 0.0.0.0 without explicit intent.
     NERVE_WS_HOST: str = "127.0.0.1"
-
-    # WebSocket port
     NERVE_WS_PORT: int = 8765
-
-    # Whether to start WebSocket server automatically on Marey.start()
     NERVE_WS_ENABLED: bool = True
 
     # ── SPINE ─────────────────────────────────────────────
-    # Whether spine/ enrichment is enabled
     SPINE_ENABLED: bool = True
-
-    # Max time to wait for accessibility query before timing out (ms)
     SPINE_QUERY_TIMEOUT_MS: int = 50
 
     # ── IRIS ──────────────────────────────────────────────
-    # List of app names to blacklist (case-insensitive)
     IRIS_BLACKLIST_APPS: list[str] = field(default_factory=lambda: [
-        "1password",
-        "bitwarden",
-        "keepass",
-        "keychain",
+        "1password", "bitwarden", "keepass", "keychain",
     ])
-
-    # List of window titles to blacklist (substring match, case-insensitive)
     IRIS_BLACKLIST_TITLES: list[str] = field(default_factory=lambda: [
-        "password",
-        "private browsing",
-        "incognito",
+        "password", "private browsing", "incognito",
     ])
-
-    # Audit log path (None = disabled)
     IRIS_AUDIT_LOG_PATH: str | None = ".marey/audit.log"
+    IRIS_SECURE_PATTERNS: list[str] = field(default_factory=lambda: [
+        r'\d{3}-\d{2}-\d{4}',   # SSN
+        r'\d{16}',               # Credit card
+        r'password', r'secret', r'api[_-]?key', r'token',
+    ])
 
     # ── LOBE ──────────────────────────────────────────────
-    # Default reasoning backend: "claude_api" | "local_vlm" | "hybrid"
-    LOBE_DEFAULT_BACKEND: BackendType = BackendType.hybrid
+    LOBE_DEFAULT_BACKEND: str = "cloud"
 
-    # Claude API model for cloud backend
+    # OpenRouter (cloud vision model)
+    LOBE_OPENROUTER_API_KEY: str | None = None
+    LOBE_OPENROUTER_MODEL: str = "openai/gpt-4o"
+    LOBE_OPENROUTER_MAX_TOKENS: int = 2048
+    LOBE_TEMPERATURE: float = 0.7
+
+    # Anthropic direct (optional, kept for compatibility)
+    LOBE_ANTHROPIC_API_KEY: str | None = None
     LOBE_CLAUDE_MODEL: str = "claude-opus-4-5"
-
-    # Claude API max tokens for reasoning response
     LOBE_CLAUDE_MAX_TOKENS: int = 1024
 
-    # Local VLM endpoint (Ollama default)
-    LOBE_LOCAL_VLM_URL: str = "http://localhost:11434/api/generate"
+    # Local VLM — LM Studio or Ollama (OpenAI-compatible API)
+    LOBE_LOCAL_VLM_URL: str = "http://localhost:1234/v1"
+    LOBE_LOCAL_VLM_MODEL: str = "llama-3-8b-instruct"
 
-    # Local VLM model name
-    LOBE_LOCAL_VLM_MODEL: str = "moondream"
-
-    # Confidence threshold for hybrid routing.
-    # Below = escalate to Claude API. Above = use local VLM result.
+    # Hybrid routing threshold
     HYBRID_LOCAL_THRESHOLD: float = 0.85
 
-    # Max image dimension (px) when sending crop to reasoning backend.
-    # Crops are resized to fit within this bound before API call.
+    # Image size cap before sending to any vision model
     LOBE_MAX_IMAGE_DIM: int = 768
 
     # ── REFLEX ────────────────────────────────────────────
-    # Delay between action steps in milliseconds
     REFLEX_STEP_DELAY_MS: int = 100
-
-    # PyAutoGUI action pause (seconds). Applies between every pyautogui call.
     REFLEX_PYAUTOGUI_PAUSE: float = 0.05
-
-    # Verification timeout in milliseconds (overrides VerificationContract default)
     REFLEX_VERIFICATION_TIMEOUT_MS: int = 5000
+    REFLEX_MOVE_DURATION_MS: int = 120
+    REFLEX_MOVE_STEPS: int = 24
+    REFLEX_MOVE_CURVE_FACTOR: float = 0.20
+    REFLEX_MOVE_JITTER_PX: float = 1.5
+    REFLEX_MOVE_MIN_DISTANCE_PX: int = 8
 
     # ── BENCH ─────────────────────────────────────────────
-    # Directory for recorded sessions
     BENCH_RECORDINGS_DIR: str = ".marey/recordings"
-
-    # Baseline agent poll interval in seconds (naive screenshot loop)
     BENCH_BASELINE_POLL_S: float = 1.0
 
 
 # ── Singleton accessor ────────────────────────────────────
 _config: MareyConfig | None = None
 
+
 def get_config(path: str | None = None) -> MareyConfig:
-    """Return global config instance. Loads from path if provided."""
+    """Return global config instance. Loads from .env + env vars."""
     global _config
     if _config is None:
         _config = MareyConfig()
@@ -183,20 +131,51 @@ def get_config(path: str | None = None) -> MareyConfig:
         _apply_env_overrides(_config)
     return _config
 
+
+def reset_config() -> None:
+    """Reset singleton — useful for testing."""
+    global _config
+    _config = None
+
+
 def _apply_env_overrides(cfg: MareyConfig) -> None:
     """Apply MAREY_* environment variable overrides."""
-    if val := os.environ.get("MAREY_WS_PUBLIC"):
-        if val.lower() == "true":
-            cfg.NERVE_WS_HOST = "0.0.0.0"
+    _str(cfg, "MAREY_RETINA_BACKEND",       "RETINA_BACKEND")
+    _str(cfg, "MAREY_POSTGRES_DSN",          "ATLAS_POSTGRES_DSN")
+    _str(cfg, "MAREY_OPENROUTER_API_KEY",    "LOBE_OPENROUTER_API_KEY")
+    _str(cfg, "MAREY_OPENROUTER_MODEL",      "LOBE_OPENROUTER_MODEL")
+    _str(cfg, "MAREY_LOCAL_VLM_URL",         "LOBE_LOCAL_VLM_URL")
+    _str(cfg, "MAREY_LOCAL_VLM_MODEL",       "LOBE_LOCAL_VLM_MODEL")
+    _float(cfg, "MAREY_HYBRID_THRESHOLD",    "HYBRID_LOCAL_THRESHOLD")
+    _str(cfg, "MAREY_AUDIT_LOG_PATH",        "IRIS_AUDIT_LOG_PATH")
+    _str(cfg, "MAREY_LOBE_BACKEND",          "LOBE_DEFAULT_BACKEND")
 
-    if val := os.environ.get("MAREY_LOBE_BACKEND"):
-        cfg.LOBE_DEFAULT_BACKEND = BackendType(val)
+    # Legacy WebSocket public exposure override
+    if os.environ.get("MAREY_WS_PUBLIC", "").lower() == "true":
+        cfg.NERVE_WS_HOST = "0.0.0.0"
 
-    if val := os.environ.get("MAREY_CLAUDE_MODEL"):
-        cfg.LOBE_CLAUDE_MODEL = val
 
-    if val := os.environ.get("MAREY_LOCAL_VLM_MODEL"):
-        cfg.LOBE_LOCAL_VLM_MODEL = val
+# ── Helpers ───────────────────────────────────────────────
+def _str(cfg, env_key, attr, transform=None):
+    val = os.environ.get(env_key)
+    if val is not None:
+        setattr(cfg, attr, transform(val) if transform else val)
+
+def _int(cfg, env_key, attr):
+    val = os.environ.get(env_key)
+    if val is not None:
+        try:
+            setattr(cfg, attr, int(val))
+        except ValueError:
+            pass
+
+def _float(cfg, env_key, attr):
+    val = os.environ.get(env_key)
+    if val is not None:
+        try:
+            setattr(cfg, attr, float(val))
+        except ValueError:
+            pass
 
 def _load_from_file(cfg: MareyConfig, path: str) -> None:
     """Load config overrides from a TOML file at path."""
@@ -208,4 +187,4 @@ def _load_from_file(cfg: MareyConfig, path: str) -> None:
             if hasattr(cfg, key.upper()):
                 setattr(cfg, key.upper(), value)
     except FileNotFoundError:
-        pass  # config file is optional
+        pass
